@@ -33,6 +33,7 @@
 #include <string>
 #include <utility>
 
+#include "apollo.h"
 #include "bitboard.h"
 #include "evaluate.h"
 #include "history.h"
@@ -210,6 +211,7 @@ void Search::Worker::start_searching() {
     main_manager()->tm.init(limits, rootPos.side_to_move(), rootPos.game_ply(), options,
                             main_manager()->originalTimeAdjust);
     tt.new_search();
+    Apollo::begin_search(options);
     main_manager()->updates.onStart();
 
     if (rootMoves.empty())
@@ -344,6 +346,7 @@ bool Search::Worker::iterative_deepening() {
            && !(limits.depth && mainThread && rootDepth >= limits.depth))
     {
         rootDepth++;
+        Apollo::apply_core_request();
 
         // Do not tune these values. They are not intended for playing strength.
         int seekMateThreshold = 750 + 220000 / (rootDepth * rootDepth);
@@ -594,6 +597,23 @@ bool Search::Worker::iterative_deepening() {
         // If the skill level is enabled and time is up, pick a sub-optimal best move
         if (skill.enabled() && skill.time_to_pick(rootDepth))
             skill.pick_best(rootMoves, multiPV);
+
+        if (Apollo::telemetry() && !threads.stop)
+        {
+            // Shannon entropy of how the search effort is spread over the root moves
+            double entropy = 0;
+            for (const auto& rm : rootMoves)
+                if (rm.effort)
+                {
+                    const double p = double(rm.effort) / std::max(u64(1), totalEffort);
+                    entropy -= p * std::log2(p);
+                }
+            sync_cout << "info string apollo depth " << rootDepth << " nodes " << u64(nodes)
+                      << " effort " << rootMoves[0].effort * 1000 / std::max(u64(1), totalEffort)
+                      << " entropy " << int(entropy * 1000) << " stable "
+                      << rootDepth - lastBestMoveDepth << " legal " << rootMoves.size() << " changes " << u64(bestMoveChanges)
+                      << sync_endl;
+        }
 
         // Do we have time for the next iteration? Can we stop searching now?
         if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
@@ -1199,6 +1219,9 @@ moves_loop:  // When in check, search starts here
             continue;
 
         ss->moveCount = ++moveCount;
+
+        if constexpr (rootNode)
+            Apollo::apply_core_request();
 
         if (rootNode && is_mainthread() && nodes > NODES_LIMIT_OUTPUT)
             main_manager()->updates.onIter(

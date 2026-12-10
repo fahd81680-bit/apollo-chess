@@ -37,6 +37,7 @@
 #include "perft.h"
 #include "position.h"
 #include "search.h"
+#include "apollo.h"
 #include "shm.h"
 #include "syzygy/tbprobe.h"
 #include "types.h"
@@ -135,6 +136,8 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
           load_network(path_from_utf8(std::string(o)));
           return std::nullopt;
       }));
+
+    Apollo::add_options(options);
 
     threads.clear();
     threads.ensure_network_replicated();

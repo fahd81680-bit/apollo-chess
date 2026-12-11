@@ -1,0 +1,180 @@
+[
+ {
+  "name": "SF fast-default T1 H64",
+  "opts": {
+   "Threads": 1,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF fast-default T2 H64",
+  "opts": {
+   "Threads": 2,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF fast-default T4 H64",
+  "opts": {
+   "Threads": 4,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T1 H64",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 1,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T2 H64",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 2,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T3 H64",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 3,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T4 H64",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 4,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T6 H64",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 6,
+   "Hash": 64
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T3 H16",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 3,
+   "Hash": 16
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ },
+ {
+  "name": "SF efficiency T3 H256",
+  "prefix": [
+   "taskpolicy",
+   "-b"
+  ],
+  "opts": {
+   "Threads": 3,
+   "Hash": 256
+  },
+  "budgets": [
+   "movetime 50",
+   "movetime 100",
+   "movetime 200",
+   "movetime 400",
+   "movetime 800"
+  ],
+  "cmd": "src/stockfish"
+ }
+]

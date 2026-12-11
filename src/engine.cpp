@@ -118,6 +118,9 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_ShowWDL", Option(false));
 
+    // APOLLO lab: print a one-line summary of every finished iteration. Read-only.
+    options.add("Trace", Option(false));
+
     options.add(  //
       "SyzygyPath", Option("", [](const Option& o) {
           Tablebases::init(o);

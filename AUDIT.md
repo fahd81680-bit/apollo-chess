@@ -1,0 +1,53 @@
+# Audit of the first APOLLO experiments (11 Dec 2026)
+
+Machine: M5 MacBook Air (4 fast + 6 efficiency cores), battery power, Low
+Power Mode on. Time control 4 s + 0.04 s per game. Matches ran two games at
+once (a flaw, fixed in the pipeline: stage 3 now plays one game at a time).
+
+## What the data says
+
+| Finding | Evidence |
+|---|---|
+| Efficiency cores use 57% less energy per position | 560 vs 1,316 nJ/node, Stockfish 1 thread, `cores.py` |
+| At **equal energy**, efficiency cores beat a shorter clock on fast cores | APOLLO economy vs Stockfish-1-fast at 62% time: **+34 Elo [+16, +53]**, energy ratio 0.97 [0.91, 1.03], 264 games |
+| Stockfish on 3 efficiency cores, equal clock | −43 Elo [−68, −19] for 0.40× energy, 210 games |
+| APOLLO economy, equal clock, is *worse on energy* than plain Stockfish on efficiency cores | 0.61× vs 0.40× energy. Elo −50 [−70, −30] vs −43 (difference within noise) |
+| Why: the 1 s clock guard | 11% of APOLLO's thinking time ran on fast cores at 3.7 W against 0.44 W, and took **43% of its energy**. Without it the ratio would be ≈0.38 |
+| The guard prevented time losses | 4 → 0 forfeits. The 4 forfeits happened while a competing job (book building) ran |
+| Stopping rules: earlier "stakes" gain does not replicate | Best of 83 rules on 300 training positions, none better than Stockfish's rule on 111 validation positions |
+| Stopping ceiling is huge, prediction is the bottleneck | Final move already held after 5.5k nodes on average (of 484k); oracle ≤ 88× |
+| Entropy adds nothing over Stockfish's effort signal | Stage 1 screen and the first study |
+| Where Stockfish's energy goes (adjudicated games) | Contested 58%, first 8 moves after the opening book (ply < 16) 22%, decided 8%, level endgames 5% |
+
+## The three highest-impact opportunities
+
+1. **Hardware placement (validated, largest).** Efficiency cores are 2.35×
+   cheaper per node and win at equal energy. Not yet known: the best thread
+   count, hash size and budget for *unmodified* Stockfish. Stage 2 grid:
+   `apollo-lab/configs/sf_grid.json` (10 configurations × 5 budgets).
+2. **Remove APOLLO's clock-guard leak (cheap, about 1.6× energy).** First test
+   whether efficiency-core stalls exist on a quiet Mac: measure the overshoot
+   of very short `go movetime` searches. If there are none, replace the guard
+   with a little extra Move Overhead, which costs no energy.
+3. **Predict when the current move is final (largest ceiling, unproven).**
+   Hand-made rules fail. Next is a calibrated predictor trained on thousands
+   of traces (`lab.py trace` on the 3,005-position set), judged on held-out
+   positions only.
+
+## Realistic targets (Amdahl's law)
+
+Full-game gain = 1 / Σ(share of energy / speed-up on that share).
+Efficiency cores give about 2.35× on everything. A perfect opening book removes
+at most the opening share. Decided positions are 8–13%. So, at equal strength,
+**full games: about 2–3× is plausible, 5× would need the stopping predictor to
+work, and 10×–50× is only possible on specialised workloads** (book positions,
+tablebase endgames, forced moves), which we will report separately.
+
+## Next runs (need mains power and a quiet Mac)
+
+```bash
+python3 apollo-lab/lab.py trace --split all --workers 4      # ~2 h: traces + truth
+python3 apollo-lab/lab.py screen                            # seconds
+python3 apollo-lab/lab.py bench apollo-lab/configs/sf_grid.json --split val --limit 150   # ~1 h
+python3 apollo-lab/lab.py board
+```

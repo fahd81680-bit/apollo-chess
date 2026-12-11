@@ -595,6 +595,23 @@ bool Search::Worker::iterative_deepening() {
         if (skill.enabled() && skill.time_to_pick(rootDepth))
             skill.pick_best(rootMoves, multiPV);
 
+        // APOLLO lab trace (read-only): what the search knows after this iteration
+        if (mainThread && !threads.stop && options["Trace"])
+        {
+            double entropy = 0;
+            for (const auto& rm : rootMoves)
+                if (rm.effort)
+                {
+                    const double p = double(rm.effort) / std::max(u64(1), totalEffort);
+                    entropy -= p * std::log2(p);
+                }
+            sync_cout << "info string trace depth " << rootDepth << " nodes " << u64(nodes)
+                      << " effort " << rootMoves[0].effort * 1000 / std::max(u64(1), totalEffort)
+                      << " entropy " << int(entropy * 1000) << " stable "
+                      << rootDepth - lastBestMoveDepth << " changes " << u64(bestMoveChanges)
+                      << " legal " << rootMoves.size() << sync_endl;
+        }
+
         // Do we have time for the next iteration? Can we stop searching now?
         if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
         {

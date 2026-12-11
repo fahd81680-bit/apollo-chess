@@ -625,6 +625,7 @@ bool Search::Worker::iterative_deepening() {
                                     double(rootMoves[0].effort) / std::max(u64(1), totalEffort),
                                     entropy,
                                     1.0,
+                                    1.0,
                                     rootMoves[0].score,
                                     !rootMoves[0].is_inexact(),
                                     tbConfig.rootInTB};
@@ -674,7 +675,8 @@ bool Search::Worker::iterative_deepening() {
                 // Cap used time to 0.5s for a better viewer experience
                 totalTime = std::min(500.0 * std::max(limits.npmsec, TimePoint(1)), totalTime);
 
-            iteration.urgency = fallingEval * reduction * bestMoveInstability;
+            iteration.urgency     = fallingEval * reduction * bestMoveInstability;
+            iteration.fallingEval = fallingEval;
             totalTime *= Apollo::time_scale(iteration, rootPos);
 
             if (Apollo::telemetry())

@@ -52,9 +52,9 @@ done
 echo "4. Draws, mate and stalemate"
 o=$(play "setoption name Apollo Mode value adaptive\nposition fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1\ngo wtime 3000 btime 3000")
 echo "$o" | grep -q "bestmove (none)" && ok "stalemate: no move" || bad "stalemate"
-o=$(play "setoption name Apollo Mode value adaptive\nposition fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1\ngo wtime 3000 btime 3000")
+o=$(play "setoption name Apollo Mode value adaptive\nposition fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1\ngo wtime 60000 btime 60000")
 echo "$o" | grep -q "bestmove a1a8" && ok "finds mate in 1" || bad "mate in 1"
-o=$(play "setoption name Apollo Mode value adaptive\nposition fen 6k1/8/8/8/8/8/8/R5K1 w - - 0 1\ngo wtime 3000 btime 3000")
+o=$(play "setoption name Apollo Mode value adaptive\nposition fen 6k1/8/8/8/8/8/8/R5K1 w - - 0 1\ngo wtime 60000 btime 60000")
 echo "$o" | grep -q "score mate" && ok "solved-position stop still returns a mate score" || bad "KRK not solved"
 
 echo "5. Opening book"

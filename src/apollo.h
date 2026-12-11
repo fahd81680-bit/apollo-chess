@@ -61,6 +61,7 @@ struct Iteration {
     double effort;       // share of all nodes spent on the best move (0..1)
     double entropy;      // Shannon entropy of the root effort distribution, bits
     double urgency;      // Stockfish's own demand for time; 1 = normal
+    double fallingEval;  // Stockfish's measure of a dropping score; 1 = steady
     Value  score;        // score of the best move
     bool   exact;        // score is not just a bound
     bool   rootInTB;     // position is solved by endgame tablebases

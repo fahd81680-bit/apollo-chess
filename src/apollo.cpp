@@ -58,11 +58,13 @@ bool          clockIsLow = false;
 // cores could be slow to react. Use the fast cores and keep the clock safe.
 // (In our first match, 4 of 210 games were lost on time on efficiency cores at
 // 0.4-0.7 s left, when other programs briefly crowded those cores.)
-constexpr TimePoint LowClockMs = 1500;
+constexpr TimePoint LowClockMs = 1000;
 
-// Stockfish wants this many times its normal thinking time: the position is
-// critical, so finish this move on the fast cores.
-constexpr double SprintUrgency = 1.5;
+// Sprint to the fast cores only in an emergency: the score is falling sharply
+// (Stockfish's fallingEval near its ceiling of 1.73) and the best move has just
+// changed. Stockfish's overall urgency alone is no good: in our stopping study
+// it exceeded 1.5 in 71% of moves.
+constexpr double SprintFallingEval = 1.5;
 
 // Optimal stopping (see stakes_scale); fitted in apollo-lab/stopping_analyse.py
 constexpr double StakesReference  = 0.05;
@@ -240,7 +242,8 @@ double time_scale(const Iteration& it, const Position& pos) {
         return 1.0;
 
     poll_thermal();
-    request_core(cfg.sprint && it.urgency > SprintUrgency ? CORE_FAST : requestedCore.load());
+    request_core(cfg.sprint && it.fallingEval >= SprintFallingEval && it.stable == 0 ? CORE_FAST
+                                                                                   : requestedCore.load());
 
     double scale = cfg.energy;
 

@@ -83,6 +83,26 @@ same node budget, paired by position, 95% bootstrap intervals:
 - The equal-quality interpolation (`frontier`, first table) is unreliable on this
   sample (it rates the reference 1-4x against itself) and is not reported.
 
+## Stage 3: equal-clock match on mains power
+
+Unmodified Stockfish, 6 threads on efficiency cores vs 1 thread on a fast core
+(Stockfish's default placement), 4 s + 0.04 s, 200 games from paired openings,
+one game at a time, no time losses:
+
+| | Result (95%) |
+|---|---|
+| Strength of the efficiency setup | **-86.9 Elo [-108.8, -65.6]** (W17 D117 L66) |
+| Energy ratio | **0.140 [0.137, 0.142]**, 4.2 J vs 29.8 J per game |
+| Average power while thinking | 0.71 W vs 5.63 W |
+
+Placing the whole search on efficiency cores saves 86% of the energy at the same
+clock but costs ~87 Elo, outside the 50 Elo target. (On battery with Low Power
+Mode the same idea cost 43 Elo for 60% savings: the fast core is much faster on
+mains.) Equal strength therefore needs either more time for the efficiency
+setup, or fast cores for the hardest moves only; APOLLO's earlier prototype was
++34 [16, 53] Elo against Stockfish at equal energy, on battery. Neither has been
+re-measured on mains power yet.
+
 ## Next runs (need mains power and a quiet Mac)
 
 ```bash

@@ -30,10 +30,17 @@ ROOT = os.path.dirname(HERE)
 STOCKFISH = os.environ.get("APOLLO_STOCKFISH", os.path.join(ROOT, "src", "stockfish"))
 TRUTH_NODES = int(os.environ.get("APOLLO_TRUTH_NODES", 2_000_000))
 TRACE_NODES = int(os.environ.get("APOLLO_TRACE_NODES", 1_000_000))
+MIN_STOP_DEPTH = 8  # no stopping rule may act on a shallower search, so shallower moves need no price
 
 # ---------------------------------------------------------------- utilities
 def path(name): os.makedirs(DATA, exist_ok=True); return os.path.join(DATA, name)
-def read(name): p = path(name); return [json.loads(l) for l in open(p)] if os.path.exists(p) else []
+def read(name):
+    p = path(name); out = []
+    if os.path.exists(p):
+        for l in open(p):
+            try: out.append(json.loads(l))
+            except ValueError: pass  # a line cut short by an interrupted run
+    return out
 def append(name, rec):
     with open(path(name), "a") as f: f.write(json.dumps(rec) + "\n")
 
@@ -46,10 +53,14 @@ def lock(what):
     try: yield
     finally: fcntl.flock(f, fcntl.LOCK_UN)
 
+def sh(cmd):
+    """Run a small system query; never let a stuck one hang an experiment."""
+    try: return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except subprocess.TimeoutExpired: return ""
+
 def conditions():
-    b = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
-    g = subprocess.run(["pmset", "-g"], capture_output=True, text=True).stdout
-    t = subprocess.run(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"], capture_output=True, text=True).stdout
+    b, g = sh(["pmset", "-g", "batt"]), sh(["pmset", "-g"])
+    t = sh(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"])
     m = re.search(r"(\d+)%", b); lp = re.search(r"lowpowermode\s+(\d)", g)
     return {"ac": "AC Power" in b, "battery": int(m.group(1)) if m else None,
             "low_power": lp.group(1) == "1" if lp else None,
@@ -57,20 +68,24 @@ def conditions():
 
 def other_cpu(exclude=()):
     """CPU used by everything except our engines, in % of one core (ps averages ~1 min)."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,%cpu="], capture_output=True, text=True).stdout
-    me = {os.getpid(), os.getppid(), *exclude}
-    return sum(float(c) for p, c in (l.split() for l in out.splitlines()) if int(p) not in me)
+    out = sh(["ps", "-A", "-o", "pid=,ppid=,%cpu="])
+    if not out: return 999.0  # unknown: treat as busy
+    rows = [l.split() for l in out.splitlines()]
+    mine = {os.getpid(), os.getppid(), *exclude}
+    for _ in range(3): mine |= {int(p) for p, pp, _ in rows if int(pp) in mine}  # our engines and their children
+    return sum(float(c) for p, _, c in rows if int(p) not in mine)
 
 def wait_quiet(exclude=(), limit=60.0, patience=900):
+    """Wait until other programs are idle and the Mac is not under thermal pressure."""
     t0 = time.time()
-    while (load := other_cpu(exclude)) > limit:
+    while (load := other_cpu(exclude)) > limit or (conditions()["thermal"] or 0) > 0:
         if time.time() - t0 > patience: return load, False
-        print(f"  waiting: other programs use {load:.0f}% CPU (limit {limit:.0f}%)", flush=True); time.sleep(20)
+        print(f"  waiting: other programs {load:.0f}% CPU (limit {limit:.0f}%), thermal {conditions()['thermal']}", flush=True)
+        time.sleep(20)
     return load, True
 
 def git_rev():
-    r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    return r.stdout.strip()
+    return sh(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"]).strip()
 
 def mean_ci(xs, n=1000, seed=1):
     if not xs: return 0, 0, 0
@@ -195,7 +210,8 @@ def need_truth(workers, extra=()):
     jobs = []
     for t in read("traces.jsonl"):
         p = P.get(t["id"])
-        if p: jobs += [(p["fen"], m) for m in T.missing(p["fen"], sorted({x["m"] for x in t["it"]}))]
+        if p and "regret" not in t:
+            jobs += [(p["fen"], m) for m in T.missing(p["fen"], sorted({x["m"] for x in t["it"] if x["d"] >= MIN_STOP_DEPTH}))]
     for fen, m in extra: jobs += [(fen, mm) for mm in T.missing(fen, [m])]
     jobs = sorted(set(jobs))
     if not jobs: return
@@ -228,11 +244,48 @@ def features(trace, regret):
         fall = clamp((11.48 + 3.3 * (old["cp"] - x["cp"])) / 100, .576, 1.728) if abs(x["cp"]) < 10000 else .576
         sf = fall * (1.468 + 1.0) / (2.284 * tr) * (1.077 + 2.229 * tot) * clamp(lerp(x["eff"], .758, 1.0451, .969, .714), .693, .838)
         w, l = x["w"] / 1000, x["l"] / 1000
-        out.append({"n": x["n"], "r": regret[x["m"]], "sf": sf, "d": x["d"], "st": x["st"], "eff": x["eff"],
-                    "H": x["H"], "stakes": w * (1 - w) + l * (1 - l), "acp": abs(x["cp"]), "legal": x["legal"]})
+        out.append({"n": x["n"], "r": regret.get(x["m"]), "sf": sf, "d": x["d"], "st": x["st"], "eff": x["eff"],
+                    "H": x["H"], "stakes": w * (1 - w) + l * (1 - l), "acp": abs(x["cp"]), "legal": x["legal"],
+                    "tot": tot, "dcp": abs(x["cp"] - trace[i - 1]["cp"]) if i else 0})
+    out = [o for o in out if o["d"] >= MIN_STOP_DEPTH] or out[-1:]
+    final = out[-1]["r"] if out else 0
+    for o in out: o["y"] = 1.0 if o["r"] <= final + 0.001 else 0.0  # stopping here loses nothing
     return out
 
-def curve(data, g, mind):
+# ---- a learned predictor: "is the move held now already as good as the final one?"
+def fvec(x):
+    return [1.0, math.log2(max(x["n"], 1)) / 10, x["d"] / 20, min(x["st"], 20) / 10, x["eff"], x["H"] / 3,
+            math.log(x["sf"]), x["stakes"] * 4, min(x["acp"], 1000) / 300, math.log2(max(x["legal"], 1)) / 5,
+            min(x["tot"], 4) / 2, min(x["dcp"], 300) / 100]
+
+def fit_logistic(data, l2=1.0, iters=12):
+    """Newton's method (IRLS) for logistic regression; plain Python, 12 features."""
+    rows = [(fvec(x), x["y"]) for its in data for x in its]
+    k = len(rows[0][0]); w = [0.0] * k
+    for _ in range(iters):
+        H = [[l2 * (i == j) for j in range(k)] for i in range(k)]; g = [l2 * w[i] for i in range(k)]
+        for f, y in rows:
+            z = sum(a * b for a, b in zip(w, f)); p = 1 / (1 + math.exp(-max(-30, min(30, z)))); q = p * (1 - p)
+            for i in range(k):
+                g[i] += (p - y) * f[i]; fi = q * f[i]; Hi = H[i]
+                for j in range(i, k): Hi[j] += fi * f[j]
+        for i in range(k):
+            for j in range(i): H[i][j] = H[j][i]
+        # solve H d = g by Gaussian elimination
+        A = [H[i][:] + [g[i]] for i in range(k)]
+        for c in range(k):
+            piv = max(range(c, k), key=lambda r: abs(A[r][c])); A[c], A[piv] = A[piv], A[c]
+            for r_ in range(k):
+                if r_ != c:
+                    f_ = A[r_][c] / A[c][c]
+                    for j in range(c, k + 1): A[r_][j] -= f_ * A[c][j]
+        w = [w[i] - A[i][k] / A[i][i] for i in range(k)]
+    return w
+
+def predict(w, x):
+    z = sum(a * b for a, b in zip(w, fvec(x))); return 1 / (1 + math.exp(-max(-30, min(30, z))))
+
+def curve(data, g, mind, tfun=None):
     """Exact nodes-vs-regret curve of rule 'stop when nodes > B * sf * g' over all B.
     Each position stops at the first iteration whose threshold exceeds B; the
     record thresholds give a step function, merged across positions."""
@@ -241,7 +294,7 @@ def curve(data, g, mind):
         best, first = -1.0, True
         for k, x in enumerate(its):
             last = k == len(its) - 1
-            t = math.inf if last else (x["n"] / max(1e-9, x["sf"] * g(x)) if x["d"] >= mind else -1.0)
+            t = math.inf if last else ((tfun(x) if tfun else x["n"] / max(1e-9, x["sf"] * g(x))) if x["d"] >= mind else -1.0)
             if t > best:
                 if first: n0 += x["n"]; r0 += x["r"]; first = False
                 else: events.append((best, x["n"] - pn, x["r"] - pr))
@@ -292,21 +345,33 @@ def load_stage1(split):
     for t in read("traces.jsonl"):
         p = P.get(t["id"])
         if not p or not t["it"]: continue
-        reg = t.get("regret") or {m: T.regret(p["fen"], m) for m in {x["m"] for x in t["it"]}}
-        if None in reg.values(): continue
+        reg = t.get("regret") or {m: T.regret(p["fen"], m) for m in {x["m"] for x in t["it"] if x["d"] >= MIN_STOP_DEPTH}}
+        if None in reg.values() or not reg: continue
         data.append(features(t["it"], reg))
     return data
 
 LEVELS = (20_000, 60_000, 200_000)
 
 def score_rule(data, g, mind, base):
-    xs, ys = curve(data, g, mind)
+    xs, ys = curve(data, g[0], mind, g[1]) if isinstance(g, tuple) else curve(data, g, mind)
     return [at(xs, ys, L) - at(*base, L) for L in LEVELS], (xs, ys)
 
 def cmd_screen(a):
     tr, va, te = (load_stage1(s) for s in ("train", "val", "test"))
     print(f"positions with complete traces: train {len(tr)}, val {len(va)}, test {len(te)}")
-    R = rule_set(); base = {s: curve(d, R["stockfish"], a.mind) for s, d in (("tr", tr), ("va", va), ("te", te))}
+    R = rule_set()
+    t0 = time.time(); w = fit_logistic(tr)
+    rows = [(predict(w, x), x["y"]) for its in va for x in its]; rows.sort()
+    pos = sum(y for _, y in rows); rank = sum(i for i, (_, y) in enumerate(rows, 1) if y)
+    auc = (rank - pos * (pos + 1) / 2) / max(1, pos * (len(rows) - pos))
+    print(f"finality predictor fitted on train in {time.time()-t0:.0f}s; validation AUC {auc:.3f} (0.5 = guessing)")
+    print("  weights:", " ".join(f"{n}={v:+.2f}" for n, v in zip(
+        "bias log2n depth stable effort entropy log(sf) stakes |cp| log2legal changes dcp".split(), w)))
+    def logit(x): p_ = min(max(predict(w, x), 1e-4), 1 - 1e-4); return math.log(p_ / (1 - p_))
+    for k in (.25, .5, 1, 2):
+        R[f"predictor x stockfish k={k}"] = lambda x, k=k: clamp(math.exp(-k * logit(x)), .05, 3)
+    R["predictor alone (stop when p > B)"] = (None, lambda x: predict(w, x))
+    base = {s: curve(d, R["stockfish"], a.mind) for s, d in (("tr", tr), ("va", va), ("te", te))}
     # Upper bound for ANY stopping rule: stop at the first iteration already holding the final move.
     for name, d in (("train", tr),):
         orc = sum(next(x["n"] for x in its if x["r"] <= its[-1]["r"] + 1e-9) for its in d) / len(d)
@@ -332,6 +397,8 @@ def cmd_screen(a):
         d, _ = score_rule(va, R[name], a.mind, base["va"]); m = sum(d) / len(d)
         print(f"  {1000*m:+6.2f} [{1000*lo:+.2f}, {1000*hi:+.2f}]  {name}")
         if hi < 0: finalists.append((m, name))
+        else: board_add({"stage": "1-offline", "name": name, "split": "val", "positions": len(va), "status": "rejected",
+                         "regret_change_x1000": round(1000 * m, 2), "ci95": [round(1000 * lo, 2), round(1000 * hi, 2)]}, quiet=True)
     finalists.sort()
     for m, name in finalists[:1] or [(0, None)]:
         if not name: print("\nno rule beat Stockfish's own rule on validation; nothing reaches the test set"); break
@@ -341,21 +408,32 @@ def cmd_screen(a):
             r_sf = at(*base["te"], L); n_rule = nodes_for(xs, ys, r_sf); sav.append(L / n_rule if n_rule else 0)
         print(f"\nheld-out test, '{name}': regret change", " ".join(f"{1000*x:+.2f}" for x in d),
               "| node-efficiency at equal regret:", " ".join(f"{s:.2f}x" for s in sav))
-        board_add({"stage": "1-offline", "name": name, "split": "test", "positions": len(te),
+        board_add({"stage": "1-offline", "name": name, "split": "test", "positions": len(te), "status": "passed",
                    "regret_change_x1000": [round(1000 * x, 3) for x in d], "efficiency_x": [round(s, 2) for s in sav],
                    "levels": LEVELS})
 
 # ---------------------------------------------------------------- stage 2: fixed-position energy benchmark
+def wait_for_power(a):
+    """Energy results depend on the power source, so never mix them: wait for mains power."""
+    t0 = time.time()
+    while not (cond := conditions())["ac"] and not a.allow_battery:
+        if time.time() - t0 > a.power_patience:
+            sys.exit("still on battery; stopping. Measured points are saved; rerun the same command to resume.")
+        print(f"  paused: on battery ({cond['battery']}%); waiting for mains power", flush=True); time.sleep(30)
+    return cond
+
 def cmd_bench(a):
-    """Measured joules and decision regret for engine configurations, one search at a time."""
+    """Measured joules and decision regret for engine configurations, one search at a time.
+    Every configuration/budget is saved as soon as it is measured; rerunning resumes."""
     configs = json.load(open(a.configs)); P = positions(a.split, a.limit, seed=11)
-    results = []
+    tag = f"{a.split}:{len(P)}"
+    done = {(m["name"], m["budget"]) for m in read("bench_runs.jsonl") if m["set"] == tag}
     with lock("bench"):
         for c in configs:
             for budget in c.get("budgets", [c.get("budget")]):
-                cond = conditions()
-                if not cond["ac"] and not a.allow_battery:
-                    sys.exit("refusing: on battery. Energy results depend on power state; plug in or pass --allow-battery")
+                if (c["name"], budget) in done: continue
+                time.sleep(a.cooldown)  # a fanless Mac heats up; let it settle between runs
+                cond = wait_for_power(a)
                 e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], {"UCI_ShowWDL": "true", **c.get("opts", {})})
                 load, ok = wait_quiet([e.pid], a.max_load)
                 if not ok: print("  machine never became quiet; result flagged")
@@ -370,29 +448,46 @@ def cmd_bench(a):
                                      "s": t1 - t0, "n": last["n"] if last else 0, "fast": j1["p_cpu_s"] - j0["p_cpu_s"],
                                      "cpu": j1["cpu_s"] - j0["cpu_s"]})
                     except Exception as x:
-                        failures += 1; print("  engine failure:", repr(x)); e.quit(); e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], c.get("opts", {}))
-                load_after = other_cpu([e.pid]); e.quit()
-                results.append((c, budget, rows, cond, max(load, load_after), ok, failures))
+                        failures += 1; print("  engine failure:", repr(x)); e.quit()
+                        e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], {"UCI_ShowWDL": "true", **c.get("opts", {})})
+                load_after = other_cpu([e.pid]); e.quit(); cond_after = conditions()
+                if cond["ac"] != cond_after["ac"]:
+                    print(f"  power source changed during {c['name']} / {budget}; discarded, will redo"); continue
+                append("bench_runs.jsonl", {"set": tag, "name": c["name"], "budget": budget, "prefix": c.get("prefix", []),
+                                            "date": time.strftime("%Y-%m-%d %H:%M"), "rows": rows, "conditions": cond,
+                                            "other_cpu_pct": round(max(load, load_after)), "quiet": ok, "failures": failures})
+                print(f"  measured {c['name']} / {budget}: {sum(x['J'] for x in rows):.1f} J over {len(rows)} positions, "
+                      f"thermal {cond_after['thermal']}, failures {failures}", flush=True)
         # Quality is priced afterwards, so pricing never overlaps an energy measurement.
-        need_truth(a.workers, [(r["fen"], r["m"]) for _, _, rows, *_ in results for r in rows])
-    T = Truth()
-    for c, budget, rows, cond, load, ok, failures in results:
+        runs = [m for m in read("bench_runs.jsonl") if m["set"] == tag]
+        need_truth(a.workers, [(r["fen"], r["m"]) for m in runs for r in m["rows"]])
+    T = Truth(); ranked = {(r["name"], r["budget"]) for r in read("leaderboard.jsonl") if r.get("set") == tag}
+    for m in runs:
+        if (m["name"], m["budget"]) in ranked: continue
+        rows, cond, failures, name, budget = m["rows"], m["conditions"], m["failures"], m["name"], m["budget"]
+        # Placement check: macOS may move a low-priority process to the efficiency
+        # cores without telling anyone. A "fast" result that wasn't must not count.
+        share = sum(r["fast"] for r in rows) / max(1e-9, sum(r["cpu"] for r in rows))
+        wants_eff = "-b" in m["prefix"]
+        if rows and ((wants_eff and share > 0.1) or (not wants_eff and share < 0.5)):
+            board_add({"stage": "failed", "set": tag, "name": name, "budget": budget, "reason": f"core placement {share:.0%} fast", "conditions": cond})
+            print(f"  {name}: FAILED placement check ({share:.0%} on fast cores), not ranked"); continue
         if len(rows) < 0.9 * (len(rows) + failures):
-            board_add({"stage": "failed", "name": c["name"], "budget": budget, "failures": failures, "conditions": cond})
-            print(f"  {c['name']}: FAILED ({failures} engine failures), not ranked"); continue
+            board_add({"stage": "failed", "set": tag, "name": name, "budget": budget, "failures": failures, "conditions": cond})
+            print(f"  {name}: FAILED ({failures} engine failures), not ranked"); continue
         reg = [T.regret(r["fen"], r["m"]) for r in rows]
         J = [r["J"] for r in rows]; n = sum(r["n"] for r in rows)
         rm, rlo, rhi = mean_ci([x for x in reg if x is not None]); jm, jlo, jhi = mean_ci(J)
-        rec = {"stage": "2-positions", "name": c["name"], "budget": budget, "split": a.split, "positions": len(rows),
+        rec = {"stage": "2-positions", "set": tag, "name": name, "budget": budget, "split": a.split, "positions": len(rows),
                "J_per_decision": round(jm, 4), "J95": [round(jlo, 4), round(jhi, 4)],
                "regret_x1000": round(1000 * rm, 2), "regret95": [round(1000 * rlo, 2), round(1000 * rhi, 2)],
                "nJ_per_node": round(1e9 * sum(J) / max(1, n), 1), "kn_per_decision": round(n / len(rows) / 1000, 1),
-               "fast_core_share": round(sum(r["fast"] for r in rows) / max(1e-9, sum(r["cpu"] for r in rows)), 2),
-               "s_per_decision": round(sum(r["s"] for r in rows) / len(rows), 3),
-               "other_cpu_pct": round(load), "quiet": ok, "failures": failures, "conditions": cond}
-        board_add(rec)
-        print(f"  {c['name']:28s} {budget:16s} {rec['J_per_decision']:.3f} J/decision  regret {rec['regret_x1000']:6.2f} "
+               "fast_core_share": round(share, 2), "s_per_decision": round(sum(r["s"] for r in rows) / len(rows), 3),
+               "other_cpu_pct": m["other_cpu_pct"], "quiet": m["quiet"], "failures": failures, "conditions": cond}
+        board_add(rec, quiet=True)
+        print(f"  {name:28s} {budget:16s} {rec['J_per_decision']:.3f} J/decision  regret {rec['regret_x1000']:6.2f} "
               f"{rec['regret95']}  {rec['nJ_per_node']} nJ/node  fast {rec['fast_core_share']:.0%}")
+    cmd_board(None)
 
 # ---------------------------------------------------------------- stage 3: matches
 def cmd_match(a):
@@ -408,6 +503,31 @@ def cmd_match(a):
     s = summary([json.loads(l) for l in open(out)])
     board_add({"stage": "3-match", "name": a.name, "games": s["games"], "elo": s["elo"], "elo95": s["elo95"],
                "energy_ratio": s["energy_ratio"], "energy_ratio95": s["energy_ratio95"], "A": s["A"], "B": s["B"], "conditions": cond})
+
+# ---------------------------------------------------------------- energy needed for equal quality
+def cmd_frontier(a):
+    """For each configuration: joules per decision needed to match the reference's
+    decision quality, by interpolating regret against log(joules)."""
+    L = [r for r in read("leaderboard.jsonl") if r["stage"] == "2-positions" and r["split"] == a.split and r["date"] >= a.since]
+    by = {}
+    for r in L: by.setdefault(r["name"], []).append((r["J_per_decision"], r["regret_x1000"], r["budget"]))
+    def joules_for(pts, target):
+        pts = sorted(pts); best = math.inf; m = math.inf
+        for (j0, r0, _), (j1, r1, _) in zip(pts, pts[1:]):
+            if min(r0, r1) <= target <= max(r0, r1) and r0 != r1:
+                f = (r0 - target) / (r0 - r1); best = min(best, math.exp(math.log(j0) + f * (math.log(j1) - math.log(j0))))
+        for j, r, _ in pts:
+            if r <= target: best = min(best, j)
+        return best
+    ref = sorted(by[a.reference])
+    print(f"energy per decision needed to match '{a.reference}' (x = how many times less energy):\n")
+    print(f"{'configuration':30s}" + "".join(f"{b.split()[-1]:>10s}" for _, _, b in ref))
+    for name, pts in sorted(by.items()):
+        cells = []
+        for j, r, _ in ref:
+            jc = joules_for(pts, r); cells.append(f"{j / jc:9.1f}x" if jc < math.inf else "        --")
+        print(f"{name:30s}" + "".join(cells))
+    print(f"\n(reference regret x1000 at its budgets: {', '.join(f'{r:.1f}' for _, r, _ in ref)}; '--' = never reached that quality)")
 
 # ---------------------------------------------------------------- earlier results
 def cmd_import_legacy(a):
@@ -430,8 +550,9 @@ def cmd_import_legacy(a):
                    "conditions": {"ac": False, "battery": None, "low_power": True}})
 
 # ---------------------------------------------------------------- leaderboard
-def board_add(rec):
-    rec.update(date=time.strftime("%Y-%m-%d %H:%M"), commit=git_rev()); append("leaderboard.jsonl", rec); cmd_board(None)
+def board_add(rec, quiet=False):
+    rec.update(date=time.strftime("%Y-%m-%d %H:%M"), commit=git_rev()); append("leaderboard.jsonl", rec)
+    if not quiet: cmd_board(None)
 
 def cmd_board(_):
     L = read("leaderboard.jsonl"); lines = ["# APOLLO leaderboard", "",
@@ -457,8 +578,11 @@ def cmd_board(_):
                              f"{r['A']['J/game']} | {r['B']['J/game']} | {pw} | {r['date']} |")
     s1 = [r for r in L if r["stage"] == "1-offline"]
     if s1:
-        lines += ["", "## Stage 1: stopping rules (offline, held-out test positions)", "", "| rule | positions | regret change x1000 at 20k/60k/200k nodes | node efficiency at equal regret | date |", "|---|---|---|---|---|"]
-        for r in s1: lines.append(f"| {r['name']} | {r['positions']} | {r['regret_change_x1000']} | {r['efficiency_x']} | {r['date']} |")
+        lines += ["", "## Stage 1: stopping rules (offline; rules are compared with Stockfish's own rule at equal nodes)", "",
+                  "| rule | status | split | positions | regret change x1000 (95%) | date |", "|---|---|---|---|---|---|"]
+        for r in s1:
+            lines.append(f"| {r['name']} | {r.get('status', 'passed')} | {r['split']} | {r['positions']} | "
+                         f"{r['regret_change_x1000']} {r.get('ci95', '')} | {r['date']} |")
     out = os.path.join(ROOT, "LEADERBOARD.md") if DATA == os.path.join(HERE, "data") else os.path.join(DATA, "LEADERBOARD.md")
     open(out, "w").write("\n".join(lines) + "\n")
 
@@ -468,11 +592,14 @@ if __name__ == "__main__":
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("positions"); p.add_argument("--games", nargs="+", required=True); p.add_argument("--count", type=int, default=3000); p.add_argument("--seed", type=int, default=1)
     p = sub.add_parser("trace"); p.add_argument("--split", default="all"); p.add_argument("--limit", type=int); p.add_argument("--workers", type=int, default=4)
-    p = sub.add_parser("screen"); p.add_argument("--mind", type=int, default=8); p.add_argument("--top", type=int, default=10)
+    p = sub.add_parser("screen"); p.add_argument("--mind", type=int, default=MIN_STOP_DEPTH); p.add_argument("--top", type=int, default=10)
     p = sub.add_parser("bench"); p.add_argument("configs"); p.add_argument("--split", default="val"); p.add_argument("--limit", type=int, default=150)
-    p.add_argument("--workers", type=int, default=4); p.add_argument("--max-load", type=float, default=60); p.add_argument("--allow-battery", action="store_true")
+    p.add_argument("--workers", type=int, default=4); p.add_argument("--max-load", type=float, default=120); p.add_argument("--allow-battery", action="store_true")
+    p.add_argument("--cooldown", type=float, default=20); p.add_argument("--power-patience", type=float, default=7200)
     p = sub.add_parser("match"); p.add_argument("name"); p.add_argument("--a", required=True); p.add_argument("--b", required=True)
     p.add_argument("--pairs", type=int, default=100); p.add_argument("--seconds", type=float, default=3600); p.add_argument("--allow-battery", action="store_true")
     sub.add_parser("board")
+    p = sub.add_parser("frontier"); p.add_argument("--reference", default="SF fast-default T1 H64"); p.add_argument("--split", default="val")
+    p.add_argument("--since", default="2026-12-11 08:00")
     p = sub.add_parser("import_legacy"); p.add_argument("--study", required=True); p.add_argument("--matches", nargs="*", default=[])
     a = ap.parse_args(); globals()["cmd_" + a.cmd](a)

@@ -6,11 +6,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -21,11 +22,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -36,11 +38,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -55,11 +58,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -74,11 +78,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -93,11 +98,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -112,11 +118,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -131,11 +138,12 @@
    "Hash": 64
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -150,11 +158,12 @@
    "Hash": 16
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  },
@@ -169,11 +178,12 @@
    "Hash": 256
   },
   "budgets": [
-   "movetime 50",
-   "movetime 100",
-   "movetime 200",
-   "movetime 400",
-   "movetime 800"
+   "nodes 25000",
+   "nodes 50000",
+   "nodes 100000",
+   "nodes 200000",
+   "nodes 400000",
+   "nodes 800000"
   ],
   "cmd": "src/stockfish"
  }

@@ -56,11 +56,38 @@ tablebase endgames, forced moves), which we will report separately.
 Decision: deprioritise stopping rules. The next gains come from hardware
 placement and configuration, which stage 2 is measuring.
 
+## Stage 2: unmodified Stockfish configurations (150 validation positions, mains power)
+
+Energy per decision relative to Stockfish's default (1 thread, fast core) at the
+same node budget, paired by position, 95% bootstrap intervals:
+
+| Configuration | Energy | Same move as default | Time |
+|---|---|---|---|
+| 1 thread, efficiency core | **0.134-0.137** | 100% (identical search) | 8.5x slower |
+| 3 threads, efficiency cores | 0.110-0.126 | 73-87% | 2.6x slower |
+| 6 threads, efficiency cores | **0.098-0.122** | 70-85% | 1.2-1.4x slower |
+| 2 threads, fast cores | 0.88-0.95 | 70-83% | 2x faster |
+| 4 threads, fast cores | 0.65-0.71 | 69-84% | 3.3x faster |
+| Hash 16 / 64 / 256 MB (3 efficiency threads) | no measurable difference | | |
+
+- **Exact equal-quality result:** one efficiency-core thread plays the same move as
+  one fast-core thread in 100% of positions, for **7.3-7.5x less energy**. It is a
+  pure hardware result; the cost is time.
+- More threads cost slightly *less* energy per node on efficiency cores (430 vs
+  525-655 nJ), but searches with several threads are not the same search: whether
+  they are as good per node needs games (stage 3), because 150 positions cannot
+  separate the configurations' quality (overlapping regret intervals).
+- Measurement protocol: other programs' CPU is measured in every 10 s block, and
+  a block is redone above 80% of one core. Without this, efficiency-core energy per
+  node varied 630-1,130 nJ with background activity; fast-core points repeated to 1%.
+- The equal-quality interpolation (`frontier`, first table) is unreliable on this
+  sample (it rates the reference 1-4x against itself) and is not reported.
+
 ## Next runs (need mains power and a quiet Mac)
 
 ```bash
 python3 apollo-lab/lab.py trace --split all --workers 4      # ~2 h: traces + truth
 python3 apollo-lab/lab.py screen                            # seconds
 python3 apollo-lab/lab.py bench apollo-lab/configs/sf_grid.json --split val --limit 150   # ~1 h
-python3 apollo-lab/lab.py frontier                          # energy needed to match Stockfish's quality
+python3 apollo-lab/lab.py frontier                          # paired energy ratios at equal search size
 ```

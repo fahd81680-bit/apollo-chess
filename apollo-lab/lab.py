@@ -566,6 +566,26 @@ def cmd_frontier(a):
             jc = joules_for(pts, r); cells.append(f"{j / jc:9.1f}x" if jc < math.inf else "        --")
         print(f"{name:30s}" + "".join(cells))
     print(f"\n(reference regret x1000 at its budgets: {', '.join(f'{r:.1f}' for _, r, _ in ref)}; '--' = never reached that quality)")
+    self_x = [j / joules_for(ref, r) for j, r, _ in ref]
+    if max(abs(x - 1) for x in self_x) > 0.1:
+        print(f"WARNING: the reference scores {', '.join(f'{x:.1f}x' for x in self_x)} against itself: its quality curve is not "
+              "monotone within noise, so the equal-quality ratios above are NOT reliable. Use the same-budget table below or games.")
+    # Robust comparison: same positions, same node budget, paired by position.
+    R = {(m["name"], m["budget"]): m for m in read("bench_runs.jsonl") if m["set"] == a.set}
+    print(f"\nsame node budget, paired by position: energy ratio vs '{a.reference}' [95% bootstrap], "
+          "share of identical moves, time ratio")
+    for name in sorted(by):
+        cells = []
+        for _, _, b in ref:
+            if (name, b) not in R or (a.reference, b) not in R: continue
+            A = {x["id"]: x for x in R[(name, b)]["rows"]}; B = {x["id"]: x for x in R[(a.reference, b)]["rows"]}
+            ids = sorted(A.keys() & B.keys()); rng = random.Random(1); boots = []
+            for _ in range(1000):
+                smp = [rng.choice(ids) for _ in ids]; boots.append(sum(A[i]["J"] for i in smp) / sum(B[i]["J"] for i in smp))
+            boots.sort(); ratio = sum(A[i]["J"] for i in ids) / sum(B[i]["J"] for i in ids)
+            same = sum(A[i]["m"] == B[i]["m"] for i in ids) / len(ids); tr = sum(A[i]["s"] for i in ids) / sum(B[i]["s"] for i in ids)
+            cells.append(f"{b.split()[-1]}: {ratio:.3f} [{boots[25]:.3f}-{boots[974]:.3f}] {same:.0%} x{tr:.1f}")
+        print(f"  {name:24s} " + " | ".join(cells[::2]))
 
 # ---------------------------------------------------------------- earlier results
 def cmd_import_legacy(a):
@@ -598,7 +618,7 @@ def cmd_board(_):
     s2 = [r for r in L if r["stage"] == "2-positions"]
     if s2:
         lines += ["## Stage 2: fixed positions (energy measured, regret from deep search)", "",
-                  "Pareto = no other entry on the same positions has both lower energy and lower regret.", "",
+                  "Pareto = no other entry on the same positions has both lower energy and lower regret. With 150 positions, regret differences between configurations at one budget are mostly within noise; energy differences are not. `lab.py frontier` gives energy ratios paired by position.", "",
                   "| | config | budget | J/decision | regret x1000 (95%) | nJ/node | fast cores | power | date |", "|---|---|---|---|---|---|---|---|---|"]
         for r in sorted(s2, key=lambda r: r["J_per_decision"]):
             par = not any(o is not r and o["split"] == r["split"] and o["positions"] == r["positions"] and o["J_per_decision"] <= r["J_per_decision"]

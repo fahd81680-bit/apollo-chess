@@ -137,7 +137,10 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
           return std::nullopt;
       }));
 
-    Apollo::add_options(options);
+    Apollo::add_options(options, [this](int n) {
+        std::istringstream cmd("name Threads value " + std::to_string(n));
+        options.setoption(cmd);
+    });
 
     threads.clear();
     threads.ensure_network_replicated();
@@ -164,6 +167,7 @@ void Engine::search_clear() {
 
     tt.clear(threads);
     threads.clear();
+    Apollo::new_game();
 
     // TODO: does not work with multiple instances
     Tablebases::init(options["SyzygyPath"]);  // Free mapped files

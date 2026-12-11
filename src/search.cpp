@@ -208,10 +208,13 @@ void Search::Worker::start_searching() {
         return;
     }
 
+    const Color us = rootPos.side_to_move();
+    Apollo::begin_search(options, limits.time[us], limits.inc[us]);
+    limits.time[us] -= Apollo::reserved_time(limits.time[us]);
+
     main_manager()->tm.init(limits, rootPos.side_to_move(), rootPos.game_ply(), options,
                             main_manager()->originalTimeAdjust);
     tt.new_search();
-    Apollo::begin_search(options);
     main_manager()->updates.onStart();
 
     if (rootMoves.empty())
@@ -224,6 +227,15 @@ void Search::Worker::start_searching() {
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }
+
+    if (limits.use_time_management() && !limits.ponderMode && limits.searchmoves.empty())
+        if (const Move m = Apollo::book_move(rootPos, main_manager()->tm.optimum()))
+        {
+            sync_cout << "info string Apollo book move" << sync_endl;
+            threads.stop = true;
+            main_manager()->updates.onBestmove(UCIEngine::move(m, rootPos.is_chess960()), "");
+            return;
+        }
 
     // Main thread starts non-main threads, and begins own search
     threads.start_searching();
@@ -257,6 +269,7 @@ void Search::Worker::start_searching() {
     if (!limits.depth && !skill.enabled())
         bestThread = threads.get_best_thread()->worker.get();
 
+    Apollo::end_search(bestThread->rootMoves[0].score);
     main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
     main_manager()->bestPreviousAverageScore = bestThread->rootMoves[0].averageScore;
 
@@ -598,22 +611,29 @@ bool Search::Worker::iterative_deepening() {
         if (skill.enabled() && skill.time_to_pick(rootDepth))
             skill.pick_best(rootMoves, multiPV);
 
+        // Apollo: the shape of this iteration. The entropy of how the search effort is
+        // spread over the root moves says how clear the choice is (0 bits = clear).
+        double entropy = 0;
+        for (const auto& rm : rootMoves)
+            if (rm.effort)
+            {
+                const double p = double(rm.effort) / std::max(u64(1), totalEffort);
+                entropy -= p * std::log2(p);
+            }
+        Apollo::Iteration iteration{rootDepth,
+                                    rootDepth - lastBestMoveDepth,
+                                    double(rootMoves[0].effort) / std::max(u64(1), totalEffort),
+                                    entropy,
+                                    1.0,
+                                    rootMoves[0].score,
+                                    !rootMoves[0].is_inexact(),
+                                    tbConfig.rootInTB};
+
         if (Apollo::telemetry() && !threads.stop)
-        {
-            // Shannon entropy of how the search effort is spread over the root moves
-            double entropy = 0;
-            for (const auto& rm : rootMoves)
-                if (rm.effort)
-                {
-                    const double p = double(rm.effort) / std::max(u64(1), totalEffort);
-                    entropy -= p * std::log2(p);
-                }
             sync_cout << "info string apollo depth " << rootDepth << " nodes " << u64(nodes)
-                      << " effort " << rootMoves[0].effort * 1000 / std::max(u64(1), totalEffort)
-                      << " entropy " << int(entropy * 1000) << " stable "
-                      << rootDepth - lastBestMoveDepth << " legal " << rootMoves.size() << " changes " << u64(bestMoveChanges)
-                      << sync_endl;
-        }
+                      << " effort " << int(iteration.effort * 1000) << " entropy "
+                      << int(entropy * 1000) << " stable " << iteration.stable << " legal "
+                      << rootMoves.size() << " changes " << u64(bestMoveChanges) << sync_endl;
 
         // Do we have time for the next iteration? Can we stop searching now?
         if (limits.use_time_management() && !threads.stop && !mainThread->stopOnPonderhit)
@@ -654,12 +674,20 @@ bool Search::Worker::iterative_deepening() {
                 // Cap used time to 0.5s for a better viewer experience
                 totalTime = std::min(500.0 * std::max(limits.npmsec, TimePoint(1)), totalTime);
 
+            iteration.urgency = fallingEval * reduction * bestMoveInstability;
+            totalTime *= Apollo::time_scale(iteration, rootPos);
+
+            if (Apollo::telemetry())
+                sync_cout << "info string apollo urgency " << int(iteration.urgency * 1000)
+                          << sync_endl;
+
             auto elapsedTime = elapsed();
 
             // Stop the search if we have exceeded totalTime or maximum time,
             // or if we know that there are no better moves in the analysed line(s).
             if (elapsedTime > std::min(totalTime, double(mainThread->tm.maximum()))
-                || rootMoves[multiPV - 1].score >= mate_in(3) || rootMoves[0].score == mated_in(2))
+                || rootMoves[multiPV - 1].score >= mate_in(3) || rootMoves[0].score == mated_in(2)
+                || Apollo::solved(iteration))
             {
                 // If we are allowed to ponder do not stop the search now but
                 // keep pondering until the GUI sends "ponderhit" or "stop".

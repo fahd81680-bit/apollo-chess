@@ -43,11 +43,24 @@ at most the opening share. Decided positions are 8–13%. So, at equal strength,
 work, and 10×–50× is only possible on specialised workloads** (book positions,
 tablebase endgames, forced moves), which we will report separately.
 
+## Mains-power campaign (11 Dec, plugged in)
+
+| Finding | Evidence |
+|---|---|
+| On mains power the fast cores cost 2.6x more per node; efficiency cores are **7.2x** cheaper per node | 3,395 vs 472 nJ/node (1 thread). Battery + Low Power Mode: 1,316 vs 560 |
+| Efficiency cores do not stall on a quiet Mac, so the 1 s clock guard is unnecessary | 300 short searches: worst overshoot 11.5 ms (fast cores 0.4 ms). The earlier forfeits coincided with my own competing job |
+| Stopping rules: none of 88 beats Stockfish's own rule on held-out data | 2,136 train / 758 val positions. Best: learned predictor x Stockfish, -0.70 [-1.86, +0.03] milli-points (about 4%, not established). Predictor AUC 0.84 |
+| Ceiling for stopping alone is 31x (oracle), but no available signal gets near it | Final move already held after 25k of 778k nodes (depth 8 or more) |
+| Methodology traps found and fixed | macOS ran Photos/AI analysis when plugged in (up to 250% CPU); background-launched jobs were silently demoted to efficiency cores (now checked on every result); a stuck system query (now timed out); a power cut mid-run (now pauses and resumes) |
+
+Decision: deprioritise stopping rules. The next gains come from hardware
+placement and configuration, which stage 2 is measuring.
+
 ## Next runs (need mains power and a quiet Mac)
 
 ```bash
 python3 apollo-lab/lab.py trace --split all --workers 4      # ~2 h: traces + truth
 python3 apollo-lab/lab.py screen                            # seconds
 python3 apollo-lab/lab.py bench apollo-lab/configs/sf_grid.json --split val --limit 150   # ~1 h
-python3 apollo-lab/lab.py board
+python3 apollo-lab/lab.py frontier                          # energy needed to match Stockfish's quality
 ```

@@ -48,6 +48,10 @@
 #include "tt.h"
 #include "types.h"
 #include "uci.h"
+
+#ifdef __APPLE__
+    #include <pthread/qos.h>
+#endif
 #include "ucioption.h"
 
 namespace Stockfish {
@@ -196,6 +200,34 @@ void Search::Worker::ensure_network_replicated() {
     (void) (network[numaAccessToken]);
 }
 
+// APOLLO lab: core placement. macOS does not let a program pick a core, but a
+// thread can declare how urgent its work is (Quality of Service), and on Apple
+// Silicon BACKGROUND work stays on the efficiency cores. Off by default, so the
+// search itself is unchanged.
+namespace {
+std::atomic<int>       efficiencyCores{0};  // search on the efficiency cores
+std::atomic<int>       fastThreads{0};      // threads 0..n-1 currently on fast cores
+int                    overtimeThreads = 0, overtimeStart = 100;
+
+void apply_core_placement(usize threadIdx) {
+#ifdef __APPLE__
+    thread_local int current = -1;  // -1: left to macOS, 0: efficiency, 1: fast
+    const int        wanted  = threadIdx < usize(fastThreads.load(std::memory_order_relaxed)) ? 1
+                             : efficiencyCores.load(std::memory_order_relaxed)               ? 0
+                                                                                             : -1;
+    if (wanted == current)
+        return;
+    current = wanted;
+    pthread_set_qos_class_self_np(wanted == 0   ? QOS_CLASS_BACKGROUND
+                                  : wanted == 1 ? QOS_CLASS_USER_INITIATED
+                                                : QOS_CLASS_DEFAULT,
+                                  0);
+#else
+    (void) threadIdx;
+#endif
+}
+}  // namespace
+
 void Search::Worker::start_searching() {
 
     accumulatorStack.reset();
@@ -222,6 +254,12 @@ void Search::Worker::start_searching() {
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }
+
+    // Core placement for this move: efficiency cores, and fast cores for overtime
+    efficiencyCores = bool(options["Efficiency Cores"]);
+    overtimeThreads = int(options["Overtime Fast Threads"]);
+    overtimeStart   = int(options["Overtime Start"]);
+    fastThreads     = 0;
 
     // Main thread starts non-main threads, and begins own search
     threads.start_searching();
@@ -281,6 +319,8 @@ void Search::Worker::start_searching() {
 bool Search::Worker::iterative_deepening() {
 
     SearchManager* mainThread = (is_mainthread() ? main_manager() : nullptr);
+
+    apply_core_placement(threadIdx);
 
     PVMoves pv;
 
@@ -841,6 +881,9 @@ Value Search::Worker::search(
     // Check for the available remaining time
     if (is_mainthread())
         main_manager()->check_time(*this);
+
+    if ((u64(nodes) & 1023) == 0)
+        apply_core_placement(threadIdx);
 
     // Used to send selDepth info to GUI (selDepth counts from 1, ply from 0)
     if (PvNode && selDepth < ss->ply + 1)
@@ -2189,6 +2232,12 @@ void SearchManager::check_time(Search::Worker& worker) {
         lastInfoTime = tick;
         dbg_print();
     }
+
+    // APOLLO lab: this move has used its normal time and the search goes on, so
+    // it is a hard one. Finish it on the fast cores.
+    if (overtimeThreads && worker.limits.use_time_management()
+        && elapsed > tm.optimum() * overtimeStart / 100)
+        fastThreads = overtimeThreads;
 
     // We should not stop pondering until told so by the GUI
     if (ponder)

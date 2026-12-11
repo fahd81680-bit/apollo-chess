@@ -121,6 +121,13 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     // APOLLO lab: print a one-line summary of every finished iteration. Read-only.
     options.add("Trace", Option(false));
 
+    // APOLLO lab: core placement on Apple Silicon (no effect elsewhere). Search on
+    // the efficiency cores; once a move runs past its normal time, move the first
+    // N threads to the fast cores for the rest of that move (0 = never).
+    options.add("Efficiency Cores", Option(false));
+    options.add("Overtime Fast Threads", Option(0, 0, 1024));
+    options.add("Overtime Start", Option(100, 10, 1000));
+
     options.add(  //
       "SyzygyPath", Option("", [](const Option& o) {
           Tablebases::init(o);

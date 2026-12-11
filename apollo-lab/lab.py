@@ -529,9 +529,12 @@ def cmd_match(a):
         cond = conditions()
         if not cond["ac"] and not a.allow_battery: sys.exit("refusing: on battery (pass --allow-battery to override)")
         out = path(f"match_{a.name}.jsonl")
+        wait_quiet(limit=a.max_load); b0, w0 = cpu_seconds(), time.time()
         subprocess.run([sys.executable, os.path.join(HERE, "arena.py"), "--ref", STOCKFISH, "--book", os.path.join(HERE, "openings.txt"),
                         "--a", a.a, "--b", a.b, "--pairs", str(a.pairs), "--conc", "1", "--adj-win", "900", "--out", out,
                         "--seconds", str(a.seconds)], check=True)
+        bg = round(background(b0, cpu_seconds(), time.time() - w0)); cond_after = conditions()
+        print(f"other programs averaged {bg}% of one core during the match; thermal at end {cond_after['thermal']}")
     from arena import summary
     s = summary([json.loads(l) for l in open(out)])
     for side, spec in (("A", a.a), ("B", a.b)):  # same placement check as stage 2
@@ -540,7 +543,8 @@ def cmd_match(a):
             print(f"WARNING: player {side} ran {s[side]['fast%']}% on fast cores; result flagged")
             s["flag"] = f"placement {side} {s[side]['fast%']}%"
     board_add({"stage": "3-match", "flag": s.get("flag", ""), "name": a.name, "games": s["games"], "elo": s["elo"], "elo95": s["elo95"],
-               "energy_ratio": s["energy_ratio"], "energy_ratio95": s["energy_ratio95"], "A": s["A"], "B": s["B"], "conditions": cond})
+               "energy_ratio": s["energy_ratio"], "energy_ratio95": s["energy_ratio95"], "A": s["A"], "B": s["B"], "conditions": cond,
+               "background_pct": bg, "thermal_end": cond_after["thermal"]})
 
 # ---------------------------------------------------------------- energy needed for equal quality
 def cmd_frontier(a):
@@ -657,6 +661,7 @@ if __name__ == "__main__":
     p.add_argument("--max-background", type=float, default=80, help="redo a block if other programs averaged more CPU than this (%% of one core)"); p.add_argument("--power-patience", type=float, default=7200)
     p = sub.add_parser("match"); p.add_argument("name"); p.add_argument("--a", required=True); p.add_argument("--b", required=True)
     p.add_argument("--pairs", type=int, default=100); p.add_argument("--seconds", type=float, default=3600); p.add_argument("--allow-battery", action="store_true")
+    p.add_argument("--max-load", type=float, default=120)
     sub.add_parser("board")
     p = sub.add_parser("frontier"); p.add_argument("--reference", default="SF fast-default T1 H64"); p.add_argument("--set", default="val:150:p2")
     p = sub.add_parser("import_legacy"); p.add_argument("--study", required=True); p.add_argument("--matches", nargs="*", default=[])

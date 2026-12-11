@@ -75,6 +75,20 @@ def other_cpu(exclude=()):
     for _ in range(3): mine |= {int(p) for p, pp, _ in rows if int(pp) in mine}  # our engines and their children
     return sum(float(c) for p, _, c in rows if int(p) not in mine)
 
+def cpu_seconds():
+    """CPU seconds used so far by each process outside our own tree."""
+    out = sh(["ps", "-A", "-o", "pid=,ppid=,time="])
+    rows = [l.split() for l in out.splitlines() if len(l.split()) == 3]
+    mine = {os.getpid(), os.getppid()}
+    for _ in range(3): mine |= {int(p) for p, pp, _ in rows if int(pp) in mine}
+    secs = lambda t: sum(float(x) * 60 ** i for i, x in enumerate(reversed(t.split(":"))))
+    return {int(p): secs(t) for p, _, t in rows if int(p) not in mine}
+
+def background(before, after, seconds):
+    """Average CPU used by other programs between two cpu_seconds() snapshots, in % of one core."""
+    used = sum(max(0.0, t - before.get(p, 0.0)) for p, t in after.items())
+    return 100 * used / max(seconds, 1e-6)
+
 def wait_quiet(exclude=(), limit=60.0, patience=900):
     """Wait until other programs are idle and the Mac is not under thermal pressure."""
     t0 = time.time()
@@ -426,38 +440,57 @@ def cmd_bench(a):
     """Measured joules and decision regret for engine configurations, one search at a time.
     Every configuration/budget is saved as soon as it is measured; rerunning resumes."""
     configs = json.load(open(a.configs)); P = positions(a.split, a.limit, seed=11)
-    tag = f"{a.split}:{len(P)}"
+    tag = f"{a.split}:{len(P)}:p2"  # p2: background load measured per block of searches; noisy blocks redone
     done = {(m["name"], m["budget"]) for m in read("bench_runs.jsonl") if m["set"] == tag}
     with lock("bench"):
         for c in configs:
             for budget in c.get("budgets", [c.get("budget")]):
                 if (c["name"], budget) in done: continue
-                time.sleep(a.cooldown)  # a fanless Mac heats up; let it settle between runs
                 cond = wait_for_power(a)
                 e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], {"UCI_ShowWDL": "true", **c.get("opts", {})})
                 load, ok = wait_quiet([e.pid], a.max_load)
                 if not ok: print("  machine never became quiet; result flagged")
-                rows, failures = [], 0
-                for p in P:
-                    try:
-                        e.tx("ucinewgame"); e.ready(); e.tx("position fen " + p["fen"])
-                        j0 = energy.read(e.pid); t0 = time.perf_counter(); e.tx("go " + budget)
-                        out = e.until("bestmove"); t1 = time.perf_counter(); j1 = energy.read(e.pid)
-                        _, last = parse_search(out)
-                        rows.append({"id": p["id"], "fen": p["fen"], "m": out[-1].split()[1], "J": j1["joules"] - j0["joules"],
-                                     "s": t1 - t0, "n": last["n"] if last else 0, "fast": j1["p_cpu_s"] - j0["p_cpu_s"],
-                                     "cpu": j1["cpu_s"] - j0["cpu_s"]})
-                    except Exception as x:
-                        failures += 1; print("  engine failure:", repr(x)); e.quit()
-                        e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], {"UCI_ShowWDL": "true", **c.get("opts", {})})
+                rows, failures, redone, t_run = [], 0, 0, time.time()
+                # Other programs speed up the shared core cluster and make every node dearer,
+                # so measure their load during each block and redo blocks where it was high.
+                k = 0
+                while k < len(P):
+                    end = None  # a block lasts at least --block-seconds; a redo repeats the same positions
+                    for attempt in range(4):
+                        block, b0, w0 = [], cpu_seconds(), time.perf_counter()
+                        for j in range(k, end or len(P)):
+                            if end is None and block and time.perf_counter() - w0 >= a.block_seconds: break
+                            p = P[j]
+                            try:
+                                e.tx("ucinewgame"); e.ready(); e.tx("position fen " + p["fen"])
+                                j0 = energy.read(e.pid); t0 = time.perf_counter(); e.tx("go " + budget)
+                                out = e.until("bestmove"); t1 = time.perf_counter(); j1 = energy.read(e.pid)
+                                _, last = parse_search(out)
+                                block.append({"id": p["id"], "fen": p["fen"], "m": out[-1].split()[1], "J": j1["joules"] - j0["joules"],
+                                              "s": t1 - t0, "n": last["n"] if last else 0, "fast": j1["p_cpu_s"] - j0["p_cpu_s"],
+                                              "cpu": j1["cpu_s"] - j0["cpu_s"]})
+                            except Exception as x:
+                                failures += 1; print("  engine failure:", repr(x)); e.quit()
+                                e = Engine(c.get("prefix", []) + [c.get("cmd", STOCKFISH)], {"UCI_ShowWDL": "true", **c.get("opts", {})})
+                        bg = background(b0, cpu_seconds(), time.perf_counter() - w0)
+                        end = end or k + len(block)
+                        if bg <= a.max_background or attempt == 3: break
+                        redone += 1; wait_quiet([e.pid], a.max_load, patience=120)
+                    for row in block: row["bg"] = round(bg)
+                    rows += block; k = end
                 load_after = other_cpu([e.pid]); e.quit(); cond_after = conditions()
                 if cond["ac"] != cond_after["ac"]:
                     print(f"  power source changed during {c['name']} / {budget}; discarded, will redo"); continue
                 append("bench_runs.jsonl", {"set": tag, "name": c["name"], "budget": budget, "prefix": c.get("prefix", []),
                                             "date": time.strftime("%Y-%m-%d %H:%M"), "rows": rows, "conditions": cond,
-                                            "other_cpu_pct": round(max(load, load_after)), "quiet": ok, "failures": failures})
-                print(f"  measured {c['name']} / {budget}: {sum(x['J'] for x in rows):.1f} J over {len(rows)} positions, "
-                      f"thermal {cond_after['thermal']}, failures {failures}", flush=True)
+                                            "other_cpu_pct": round(max(load, load_after)), "quiet": ok, "failures": failures,
+                                            "blocks_redone": redone, "noisy_rows": sum(r["bg"] > a.max_background for r in rows)})
+                J = sum(x["J"] for x in rows); watts = J / max(1e-9, sum(x["s"] for x in rows))
+                print(f"  measured {c['name']} / {budget}: {J:.1f} J over {len(rows)} positions ({watts:.2f} W), "
+                      f"{1e9 * J / max(1, sum(x['n'] for x in rows)):.0f} nJ/node, background {max(x['bg'] for x in rows)}% max, "
+                      f"{redone} blocks redone, thermal {cond_after['thermal']}, failures {failures}", flush=True)
+                # A fanless Mac heats up under the fast cores; let it settle. Efficiency-core runs barely warm it.
+                time.sleep(a.cooldown if watts > 2 else 2)
         # Quality is priced afterwards, so pricing never overlaps an energy measurement.
         runs = [m for m in read("bench_runs.jsonl") if m["set"] == tag]
         need_truth(a.workers, [(r["fen"], r["m"]) for m in runs for r in m["rows"]])
@@ -501,14 +534,19 @@ def cmd_match(a):
                         "--seconds", str(a.seconds)], check=True)
     from arena import summary
     s = summary([json.loads(l) for l in open(out)])
-    board_add({"stage": "3-match", "name": a.name, "games": s["games"], "elo": s["elo"], "elo95": s["elo95"],
+    for side, spec in (("A", a.a), ("B", a.b)):  # same placement check as stage 2
+        wants_eff = "-b" in json.loads(spec).get("cmd", [])
+        if (wants_eff and s[side]["fast%"] > 10) or (not wants_eff and s[side]["fast%"] < 50):
+            print(f"WARNING: player {side} ran {s[side]['fast%']}% on fast cores; result flagged")
+            s["flag"] = f"placement {side} {s[side]['fast%']}%"
+    board_add({"stage": "3-match", "flag": s.get("flag", ""), "name": a.name, "games": s["games"], "elo": s["elo"], "elo95": s["elo95"],
                "energy_ratio": s["energy_ratio"], "energy_ratio95": s["energy_ratio95"], "A": s["A"], "B": s["B"], "conditions": cond})
 
 # ---------------------------------------------------------------- energy needed for equal quality
 def cmd_frontier(a):
     """For each configuration: joules per decision needed to match the reference's
     decision quality, by interpolating regret against log(joules)."""
-    L = [r for r in read("leaderboard.jsonl") if r["stage"] == "2-positions" and r["split"] == a.split and r["date"] >= a.since]
+    L = [r for r in read("leaderboard.jsonl") if r["stage"] == "2-positions" and r.get("set") == a.set]
     by = {}
     for r in L: by.setdefault(r["name"], []).append((r["J_per_decision"], r["regret_x1000"], r["budget"]))
     def joules_for(pts, target):
@@ -595,11 +633,11 @@ if __name__ == "__main__":
     p = sub.add_parser("screen"); p.add_argument("--mind", type=int, default=MIN_STOP_DEPTH); p.add_argument("--top", type=int, default=10)
     p = sub.add_parser("bench"); p.add_argument("configs"); p.add_argument("--split", default="val"); p.add_argument("--limit", type=int, default=150)
     p.add_argument("--workers", type=int, default=4); p.add_argument("--max-load", type=float, default=120); p.add_argument("--allow-battery", action="store_true")
-    p.add_argument("--cooldown", type=float, default=20); p.add_argument("--power-patience", type=float, default=7200)
+    p.add_argument("--cooldown", type=float, default=20); p.add_argument("--block-seconds", type=float, default=10)
+    p.add_argument("--max-background", type=float, default=80, help="redo a block if other programs averaged more CPU than this (%% of one core)"); p.add_argument("--power-patience", type=float, default=7200)
     p = sub.add_parser("match"); p.add_argument("name"); p.add_argument("--a", required=True); p.add_argument("--b", required=True)
     p.add_argument("--pairs", type=int, default=100); p.add_argument("--seconds", type=float, default=3600); p.add_argument("--allow-battery", action="store_true")
     sub.add_parser("board")
-    p = sub.add_parser("frontier"); p.add_argument("--reference", default="SF fast-default T1 H64"); p.add_argument("--split", default="val")
-    p.add_argument("--since", default="2026-12-11 08:00")
+    p = sub.add_parser("frontier"); p.add_argument("--reference", default="SF fast-default T1 H64"); p.add_argument("--set", default="val:150:p2")
     p = sub.add_parser("import_legacy"); p.add_argument("--study", required=True); p.add_argument("--matches", nargs="*", default=[])
     a = ap.parse_args(); globals()["cmd_" + a.cmd](a)

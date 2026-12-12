@@ -538,7 +538,9 @@ def cmd_match(a):
     from arena import summary
     s = summary([json.loads(l) for l in open(out)])
     for side, spec in (("A", a.a), ("B", a.b)):  # same placement check as stage 2
-        wants_eff = "-b" in json.loads(spec).get("cmd", [])
+        sp = json.loads(spec); o = sp.get("opts", {})
+        if int(o.get("Overtime Fast Threads", 0)): continue  # mixed placement by design; fast% is reported
+        wants_eff = "-b" in sp.get("cmd", []) or str(o.get("Efficiency Cores", "")).lower() == "true"
         if (wants_eff and s[side]["fast%"] > 10) or (not wants_eff and s[side]["fast%"] < 50):
             print(f"WARNING: player {side} ran {s[side]['fast%']}% on fast cores; result flagged")
             s["flag"] = f"placement {side} {s[side]['fast%']}%"
@@ -633,11 +635,11 @@ def cmd_board(_):
     for stage, title in (("3-match", "Stage 3: matches"), ("legacy-match", "Earlier matches (2 games at a time, before the pipeline)")):
         m = [r for r in L if r["stage"] == stage]
         if m:
-            lines += ["", f"## {title}", "", "| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date |", "|---|---|---|---|---|---|---|---|"]
+            lines += ["", f"## {title}", "", "| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date | note |", "|---|---|---|---|---|---|---|---|---|"]
             for r in sorted(m, key=lambda r: r["energy_ratio"]):
                 c = r["conditions"]; pw = ("AC" if c.get("ac") else f"battery {c.get('battery') or ''}%") + (" LPM" if c.get("low_power") else "")
                 lines.append(f"| {r['name']} | {r['games']} | {r['elo']} {r['elo95']} | {r['energy_ratio']} {r['energy_ratio95']} | "
-                             f"{r['A']['J/game']} | {r['B']['J/game']} | {pw} | {r['date']} |")
+                             f"{r['A']['J/game']} | {r['B']['J/game']} | {pw} | {r['date']} | {r.get('flag', '')} |")
     s1 = [r for r in L if r["stage"] == "1-offline"]
     if s1:
         lines += ["", "## Stage 1: stopping rules (offline; rules are compared with Stockfish's own rule at equal nodes)", "",

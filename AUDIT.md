@@ -103,6 +103,42 @@ setup, or fast cores for the hardest moves only; APOLLO's earlier prototype was
 +34 [16, 53] Elo against Stockfish at equal energy, on battery. Neither has been
 re-measured on mains power yet.
 
+### Test 1: the same efficiency setup with twice the clock (8 s + 0.08 s vs 4 s + 0.04 s)
+
+| | Result (95%) |
+|---|---|
+| Strength of the efficiency setup | **+56.1 Elo [+33.6, +79.0]** (W53 D126 L21; one loss on time) |
+| Energy ratio | **0.336 [0.324, 0.352]**, 8.9 J vs 26.4 J per game |
+| Thinking time per game | 11.9 s vs 5.4 s |
+
+Twice the time on efficiency cores is clearly stronger than Stockfish's default
+and still uses two-thirds less energy. Between 1x (-87 Elo) and 2x (+56 Elo) the
+equal-strength point is near 1.5x the clock, which would put energy near 0.2-0.25
+(an interpolation, not a measurement). This applies where time is free (analysis,
+correspondence play), not to games at a fixed clock. Caveat: the default engine
+ran 90% on fast cores in this match (96% in the previous one), which flatters
+the efficiency side slightly on strength and penalises it slightly on energy.
+
+### Test 2: efficiency cores, fast cores only for overtime (pilots)
+
+New options in the lean Stockfish (off by default, bench unchanged at 2429098):
+`Efficiency Cores` puts the search on the efficiency cores; `Overtime Fast
+Threads = N` moves threads 0..N-1 to the fast cores once a move has used its
+normal (optimum) time and the search goes on, i.e. on the moves Stockfish
+itself judges hard. Verified: 0% fast-core time without overtime, 16% / 61% when
+forced with N = 1 / 4.
+
+| Pilot, 6 threads, same 4 s + 0.04 s clock as default Stockfish | Games | Elo (95%) | Energy ratio (95%) |
+|---|---|---|---|
+| N = 1 fast thread in overtime | 20 | -52 [-107, 0] | **0.342 [0.298, 0.386]** |
+| N = 4 fast threads in overtime | 12 | (invalid: Mac slept mid-match) | ~1.05: no saving |
+
+N = 4 costs as much energy as default Stockfish and is dropped. N = 1 spends 5%
+of its CPU time on a fast core and saves about two-thirds of the energy; its
+strength is not yet known (20 games). It needs the 200-game match before any
+conclusion. For comparison, test 1 spent the same energy (0.336) on extra time
+instead and was +56 Elo, so where time is free, time beats fast cores.
+
 ## Next runs (need mains power and a quiet Mac)
 
 ```bash

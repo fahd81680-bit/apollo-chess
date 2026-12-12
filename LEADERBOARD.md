@@ -71,19 +71,21 @@ Pareto = no other entry on the same positions has both lower energy and lower re
 
 ## Stage 3: matches
 
-| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date |
-|---|---|---|---|---|---|---|---|
-| eff6_vs_fast1_equal_clock | 200 | -86.9 [-108.8, -65.6] | 0.14 [0.137, 0.142] | 4.16 | 29.81 | AC | 2026-12-11 10:50 |
-| eff6_2x_time_vs_fast1 | 200 | 56.1 [33.6, 79.0] | 0.336 [0.324, 0.352] | 8.88 | 26.39 | AC | 2026-12-11 11:57 |
+| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date | note |
+|---|---|---|---|---|---|---|---|---|
+| eff6_vs_fast1_equal_clock | 200 | -86.9 [-108.8, -65.6] | 0.14 [0.137, 0.142] | 4.16 | 29.81 | AC | 2026-12-11 10:50 |  |
+| eff6_2x_time_vs_fast1 | 200 | 56.1 [33.6, 79.0] | 0.336 [0.324, 0.352] | 8.88 | 26.39 | AC | 2026-12-11 11:57 |  |
+| pilot_hybrid_overtime1 | 20 | -52.5 [-107.4, -0.1] | 0.342 [0.298, 0.386] | 12.14 | 35.46 | AC | 2026-12-11 12:02 | pilot (20 games) |
+| pilot_hybrid_overtime4 | 12 | -0.0 [-89.9, 89.9] | 1.051 [0.914, 1.198] | 40.22 | 38.25 | AC | 2026-12-12 00:04 | pilot, invalid: Mac slept mid-match (12 of 20 games) |
 
 ## Earlier matches (2 games at a time, before the pipeline)
 
-| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date |
-|---|---|---|---|---|---|---|---|
-| m1_3eff_vs_1fast | 210 | -43.2 [-67.7, -19.2] | 0.403 [0.374, 0.433] | 2.94 | 7.3 | battery % LPM | 2026-12-11 06:22 |
-| m3_economy_vs_1fast | 266 | -50.0 [-70.3, -29.9] | 0.61 [0.571, 0.651] | 4.99 | 8.18 | battery % LPM | 2026-12-11 06:22 |
-| m4_economy_vs_1fast_equal_energy | 264 | 34.3 [15.8, 53.1] | 0.966 [0.911, 1.025] | 4.64 | 4.81 | battery % LPM | 2026-12-11 06:22 |
-| aborted_m2_sprint_too_eager | 8 | 137.0 [45.4, 251.9] | 1.932 [1.827, 2.071] | 12.26 | 6.35 | battery % LPM | 2026-12-11 06:22 |
+| A vs B | games | Elo of A (95%) | energy A/B (95%) | A J/game | B J/game | power | date | note |
+|---|---|---|---|---|---|---|---|---|
+| m1_3eff_vs_1fast | 210 | -43.2 [-67.7, -19.2] | 0.403 [0.374, 0.433] | 2.94 | 7.3 | battery % LPM | 2026-12-11 06:22 |  |
+| m3_economy_vs_1fast | 266 | -50.0 [-70.3, -29.9] | 0.61 [0.571, 0.651] | 4.99 | 8.18 | battery % LPM | 2026-12-11 06:22 |  |
+| m4_economy_vs_1fast_equal_energy | 264 | 34.3 [15.8, 53.1] | 0.966 [0.911, 1.025] | 4.64 | 4.81 | battery % LPM | 2026-12-11 06:22 |  |
+| aborted_m2_sprint_too_eager | 8 | 137.0 [45.4, 251.9] | 1.932 [1.827, 2.071] | 12.26 | 6.35 | battery % LPM | 2026-12-11 06:22 |  |
 
 ## Stage 1: stopping rules (offline; rules are compared with Stockfish's own rule at equal nodes)
 

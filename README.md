@@ -1,161 +1,86 @@
-<div align="center">
+# APOLLO: chess decisions per joule on Apple Silicon
 
-  [![Stockfish][stockfish128-logo]][website-link]
+APOLLO asks a narrow question: **how much energy does a strong chess engine
+really need to make a good move, and where does it go?** It is built on
+[Stockfish](https://github.com/official-stockfish/Stockfish) (GPLv3) and measured
+on a fanless MacBook Air (Apple M5: 4 fast cores, 6 efficiency cores).
 
-  <h3>Stockfish</h3>
+Every number below was measured on that machine, on mains power, with the energy
+counter macOS keeps for each process. Nothing is simulated.
 
-  A free and strong UCI chess engine.
-  <br>
-  <strong>[Explore Stockfish docs »][wiki-link]</strong>
-  <br>
-  <br>
-  [Report bug][issue-link]
-  ·
-  [Open a discussion][discussions-link]
-  ·
-  [Discord][discord-link]
-  ·
-  [Blog][website-blog-link]
+## Results
 
-  [![Build][build-badge]][build-link]
-  [![License][license-badge]][license-link]
-  <br>
-  [![Release][release-badge]][release-link]
-  [![Commits][commits-badge]][commits-link]
-  <br>
-  [![Website][website-badge]][website-link]
-  [![Fishtest][fishtest-badge]][fishtest-link]
-  [![Discord][discord-badge]][discord-link]
+| Experiment | Strength vs default Stockfish | Energy vs default Stockfish |
+|---|---|---|
+| 1 thread on an efficiency core, same search size | identical moves (100% of 150 positions) | **7.3-7.5x less** (8.5x slower) |
+| 6 threads on efficiency cores, same clock (200 games) | -87 Elo [-109, -66] | **0.140** [0.137, 0.142] |
+| 6 threads on efficiency cores, twice the clock (200 games) | **+56 Elo** [+34, +79] | **0.336** [0.324, 0.352] |
+| Efficiency cores + 1 fast thread for hard moves (pilot, 20 games) | -52 Elo [-107, 0] | 0.342 [0.298, 0.386] |
+| 88 smarter "when to stop thinking" rules (3,493 positions) | none beat Stockfish's own rule on held-out data | - |
 
-</div>
+Brackets are 95% confidence intervals. Default Stockfish means one thread on a
+fast core, which is where macOS puts it.
 
-## Overview
+What it means:
 
-[Stockfish][website-link] is a **free and strong UCI chess engine** derived from
-Glaurung 2.1 that analyzes chess positions and computes the optimal moves.
+- **Most of the energy is a hardware choice.** The same search on an efficiency
+  core costs about 7x less energy. The price is time.
+- **Where time is free (analysis), APOLLO wins outright:** twice the clock on
+  efficiency cores is stronger than Stockfish and still uses two-thirds less energy.
+- **At a fixed game clock, the gap is not closed yet.** Efficiency cores alone
+  lose ~87 Elo. Sending only the hard moves to a fast core is the open experiment.
+- **Smarter stopping did not survive validation.** Stockfish's time management is
+  already very good; a perfect oracle could save 31x, but no measurable signal
+  gets near it.
 
-Stockfish **does not include a graphical user interface** (GUI) that is required
-to display a chessboard and to make it easy to input moves. These GUIs are
-developed independently from Stockfish and are available online. **Read the
-documentation for your GUI** of choice for information about how to use
-Stockfish with it.
+## How it works
 
-See also the Stockfish [documentation][wiki-usage-link] for further usage help.
+A staged pipeline, cheapest test first, so that weak ideas die early:
 
-## Files
+1. **Offline replay**: 3,493 positions from real games, each search traced and its
+   moves priced by a 2-million-node search. Stopping rules are replayed exactly,
+   trained on one split, validated on another, tested on a third.
+2. **Fixed positions**: energy and decision quality for engine configurations,
+   one search at a time, on a quiet Mac. Each 10-second block is redone if other
+   programs were busy, because they change the efficiency cores' clock speed.
+3. **Matches**: paired openings, one game at a time, Elo and energy ratio with
+   confidence intervals and SPRT.
 
-This distribution of Stockfish consists of the following files:
+Results go to [`LEADERBOARD.md`](LEADERBOARD.md); the reasoning and every dead end
+to [`AUDIT.md`](AUDIT.md).
 
-  * [README.md][readme-link], the file you are currently reading.
+## What is in this repository
 
-  * [Copying.txt][license-link], a text file containing the GNU General Public
-    License version 3.
+| Path | What |
+|---|---|
+| `src/` | Stockfish (dev `feb944e2`, 8 Dec 2026) with three small options, all off by default (bench signature unchanged at 2429098): `Trace` (read-only search summary), `Efficiency Cores`, `Overtime Fast Threads` / `Overtime Start` |
+| `apollo-lab/lab.py` | The pipeline: `positions`, `trace`, `screen`, `bench`, `match`, `frontier`, `board` |
+| `apollo-lab/arena.py`, `energy.py` | Match runner with energy accounting; per-process energy reader |
+| `apollo-lab/data/` | All raw data: positions, traces, deep-search prices, benchmark rows, games |
+| `AUDIT.md`, `LEADERBOARD.md` | Findings and ranked results |
+| branch `archive/features-v0.1` | The first prototype (phase-aware time, Markov book, entropy, thermal modes), kept for reference |
 
-  * [AUTHORS][authors-link], a text file with the list of authors for the project.
+## Run it
 
-  * [src][src-link], a subdirectory containing the full source code, including a
-    Makefile that can be used to compile Stockfish on Unix-like systems.
-
-  * a file with the .nnue extension, storing the neural network for the NNUE
-    evaluation. Binary distributions will have this file embedded.
-
-## Contributing
-
-__See [Contributing Guide](CONTRIBUTING.md).__
-
-### Donating hardware
-
-Improving Stockfish requires a massive amount of testing. You can donate your
-hardware resources by installing the [Fishtest Worker][worker-link] and viewing
-the current tests on [Fishtest][fishtest-link].
-
-### Improving the code
-
-In the [chessprogramming wiki][programming-link], many techniques used in
-Stockfish are explained with a lot of background information.
-The [section on Stockfish][programmingsf-link] describes many features
-and techniques used by Stockfish. However, it is generic rather than
-focused on Stockfish's precise implementation.
-
-The engine testing is done on [Fishtest][fishtest-link].
-If you want to help improve Stockfish, please read this [guideline][guideline-link]
-first, where the basics of Stockfish development are explained.
-
-Discussions about Stockfish take place these days mainly in the Stockfish
-[Discord server][discord-link]. This is also the best place to ask questions
-about the codebase and how to improve it.
-
-## Compiling Stockfish
-
-Stockfish has support for 32 or 64-bit CPUs, certain hardware instructions,
-big-endian machines such as Power PC, and other platforms.
-
-On Unix-like systems, it should be easy to compile Stockfish directly from the
-source code with the included Makefile in the folder `src`. In general, it is
-recommended to run `make help` to see a list of make targets with corresponding
-descriptions. An example suitable for most Intel and AMD chips:
-
-```
-cd src
-make -j profile-build
+```bash
+cd src && make -j profile-build ARCH=apple-silicon COMP=clang && cd ..
+python3 apollo-lab/lab.py bench apollo-lab/configs/sf_grid.json --split val --limit 150
+python3 apollo-lab/lab.py frontier
 ```
 
-Detailed compilation instructions for all platforms can be found in our
-[documentation][wiki-compile-link]. Our wiki also has information about
-the [UCI commands][wiki-uci-link] supported by Stockfish.
+Energy runs refuse to start on battery, wait for a cool and quiet Mac, and check
+which cores each engine really ran on.
 
-## Terms of use
+## Limits
 
-Stockfish is free and distributed under the
-[**GNU General Public License version 3**][license-link] (GPL v3). Essentially,
-this means you are free to do almost exactly what you want with the program,
-including distributing it among your friends, making it available for download
-from your website, selling it (either by itself or as part of some bigger
-software package), or using it as the starting point for a software project of
-your own.
+- Energy is CPU energy as macOS reports it per process; it excludes the display,
+  memory and the rest of the machine.
+- One machine, one network, very fast time controls (4 s + 0.04 s per game).
+- Decision quality on fixed positions is judged by a deeper Stockfish search, not
+  by perfect play.
 
-The only real limitation is that whenever you distribute Stockfish in some way,
-you MUST always include the license and the full source code (or a pointer to
-where the source code can be found) to generate the exact binary you are
-distributing. If you make any changes to the source code, these changes must
-also be made available under GPL v3.
+## Credits and licence
 
-## Acknowledgements
-
-Stockfish uses neural networks trained on [data provided by the Leela Chess Zero
-project][lc0-data-link], which is made available under the [Open Database License][odbl-link] (ODbL).
-
-
-[authors-link]:       https://github.com/official-stockfish/Stockfish/blob/master/AUTHORS
-[build-link]:         https://github.com/official-stockfish/Stockfish/actions/workflows/stockfish.yml
-[commits-link]:       https://github.com/official-stockfish/Stockfish/commits/master
-[discord-link]:       https://discord.gg/GWDRS3kU6R
-[issue-link]:         https://github.com/official-stockfish/Stockfish/issues/new?assignees=&labels=&template=BUG-REPORT.yml
-[discussions-link]:   https://github.com/official-stockfish/Stockfish/discussions/new
-[fishtest-link]:      https://tests.stockfishchess.org/tests
-[guideline-link]:     https://github.com/official-stockfish/fishtest/wiki/Creating-my-first-test
-[license-link]:       https://github.com/official-stockfish/Stockfish/blob/master/Copying.txt
-[programming-link]:   https://www.chessprogramming.org/Main_Page
-[programmingsf-link]: https://www.chessprogramming.org/Stockfish
-[readme-link]:        https://github.com/official-stockfish/Stockfish/blob/master/README.md
-[release-link]:       https://github.com/official-stockfish/Stockfish/releases/latest
-[src-link]:           https://github.com/official-stockfish/Stockfish/tree/master/src
-[stockfish128-logo]:  https://stockfishchess.org/images/logo/icon_128x128.png
-[uci-link]:           https://backscattering.de/chess/uci/
-[website-link]:       https://stockfishchess.org
-[website-blog-link]:  https://stockfishchess.org/blog/
-[wiki-link]:          https://github.com/official-stockfish/Stockfish/wiki
-[wiki-compile-link]:  https://github.com/official-stockfish/Stockfish/wiki/Compiling-from-source
-[wiki-uci-link]:      https://github.com/official-stockfish/Stockfish/wiki/UCI-&-Commands
-[wiki-usage-link]:    https://github.com/official-stockfish/Stockfish/wiki/Download-and-usage
-[worker-link]:        https://github.com/official-stockfish/fishtest/wiki/Running-the-worker
-[lc0-data-link]:      https://storage.lczero.org/files/training_data
-[odbl-link]:          https://opendatacommons.org/licenses/odbl/odbl-10.txt
-
-[build-badge]:        https://img.shields.io/github/actions/workflow/status/official-stockfish/Stockfish/stockfish.yml?branch=master&style=for-the-badge&label=stockfish&logo=github
-[commits-badge]:      https://img.shields.io/github/commits-since/official-stockfish/Stockfish/latest?style=for-the-badge
-[discord-badge]:      https://img.shields.io/discord/435943710472011776?style=for-the-badge&label=discord&logo=Discord
-[fishtest-badge]:     https://img.shields.io/website?style=for-the-badge&down_color=red&down_message=Offline&label=Fishtest&up_color=success&up_message=Online&url=https%3A%2F%2Ftests.stockfishchess.org%2Ftests%2Ffinished
-[license-badge]:      https://img.shields.io/github/license/official-stockfish/Stockfish?style=for-the-badge&label=license&color=success
-[release-badge]:      https://img.shields.io/github/v/release/official-stockfish/Stockfish?style=for-the-badge&label=official%20release
-[website-badge]:      https://img.shields.io/website?style=for-the-badge&down_color=red&down_message=Offline&label=website&up_color=success&up_message=Online&url=https%3A%2F%2Fstockfishchess.org
+Built on Stockfish by the Stockfish developers (see [`AUTHORS`](AUTHORS) and
+[`README-Stockfish.md`](README-Stockfish.md)). Like Stockfish, APOLLO is free
+software under the GNU General Public License v3 ([`Copying.txt`](Copying.txt)).

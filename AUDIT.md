@@ -147,3 +147,15 @@ python3 apollo-lab/lab.py screen                            # seconds
 python3 apollo-lab/lab.py bench apollo-lab/configs/sf_grid.json --split val --limit 150   # ~1 h
 python3 apollo-lab/lab.py frontier                          # paired energy ratios at equal search size
 ```
+
+## Commit IDs in the records
+
+To publish the project, its history was rebuilt on a single import of Stockfish (13 Dec 2026). Results recorded before then name the code by its earlier commit ID. `feb944e2` is the official Stockfish commit everything builds on.
+
+| ID in the records | Same commit here |
+|---|---|
+| 32fdfc3f | 58d09a3c Efficiency pipeline |
+| cf68d147 | 56c644d4 Bench: per-block background check |
+| d4128692 | 9e77f43d Stage 2 results |
+| 0d1e6519 | 4487ce13 Stage 3: equal-clock match |
+| 39046927 | 2898766f Core placement options (hybrid engine) |
